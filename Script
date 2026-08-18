@@ -1,0 +1,793 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local workspace = game:GetService("Workspace")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local VirtualUser = game:GetService("VirtualUser")
+local player = Players.LocalPlayer
+local PlayerGui = player:WaitForChild("PlayerGui")
+
+local existingGui = PlayerGui:FindFirstChild("NexusInjector")
+if existingGui then
+    existingGui:Destroy()
+end
+
+local safeZoneName = "DriftTagSafeZone"
+local existingSafeZone = workspace:FindFirstChild(safeZoneName)
+if existingSafeZone then
+    existingSafeZone:Destroy()
+end
+
+local scriptRunning = true
+local activeConnections = {}
+
+local safeZone = Instance.new("Part")
+safeZone.Name = safeZoneName
+safeZone.Size = Vector3.new(287.75, 40.5, 311)
+safeZone.Position = Vector3.new(-690.95, 109.399, 724.857)
+safeZone.Anchored = true
+safeZone.CanCollide = false
+safeZone.CanTouch = true
+safeZone.Transparency = 0.9
+safeZone.Color = Color3.fromRGB(255, 255, 255)
+safeZone.Material = Enum.Material.SmoothPlastic
+safeZone.Parent = workspace
+
+local function findCar(seat)
+    local current = seat
+    while current and current ~= workspace do
+        if current:IsA("Model") then return current end
+        current = current.Parent
+    end
+    return nil
+end
+
+local function getPlayerCar(plr)
+    local character = plr.Character
+    if not character then return nil end
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return nil end
+    local seat = humanoid.SeatPart
+    if not seat or not (seat:IsA("VehicleSeat") or seat:IsA("Seat")) then return nil end
+    return findCar(seat)
+end
+
+local function isPlayerInSafeZone(plr)
+    if not safeZone or not plr then return false end
+
+    local targets = {}
+    if plr.Character then table.insert(targets, plr.Character) end
+    local car = getPlayerCar(plr)
+    if car then table.insert(targets, car) end
+
+    if #targets > 0 then
+        local params = OverlapParams.new()
+        params.FilterDescendantsInstances = targets
+        params.FilterType = Enum.RaycastFilterType.Include
+
+        local touchedParts = workspace:GetPartsInPart(safeZone, params)
+        if #touchedParts > 0 then
+            return true
+        end
+    end
+
+    local checkPositions = {}
+    if plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+        table.insert(checkPositions, plr.Character.HumanoidRootPart.Position)
+    end
+    if car then
+        table.insert(checkPositions, car:GetPivot().Position)
+    end
+
+    local halfSize = safeZone.Size / 2
+    for _, pos in ipairs(checkPositions) do
+        local rel = safeZone.CFrame:PointToObjectSpace(pos)
+        if math.abs(rel.X) <= halfSize.X and math.abs(rel.Y) <= halfSize.Y and math.abs(rel.Z) <= halfSize.Z then
+            return true
+        end
+    end
+
+    return false
+end
+
+local protectedName = ""
+
+local function newUIStroke(parent, color, thickness)
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = color or Color3.new(0, 0, 0)
+    stroke.Thickness = thickness or 2
+    stroke.Transparency = 0
+    stroke.LineJoinMode = Enum.LineJoinMode.Round
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+    stroke.Parent = parent
+    return stroke
+end
+
+local function newAspectRatio(parent)
+    local ar = Instance.new("UIAspectRatioConstraint")
+    ar.AspectRatio = 1
+    ar.AspectType = Enum.AspectType.FitWithinMaxSize
+    ar.DominantAxis = Enum.DominantAxis.Width
+    ar.Parent = parent
+    return ar
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "NexusInjector"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = false
+gui.DisplayOrder = 0
+gui.AutoLocalize = true
+gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+gui.ClipToDeviceSafeArea = true
+gui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.FullscreenExtension
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+gui.AncestryChanged:Connect(function(_, parent)
+    if not parent then
+        scriptRunning = false
+        for _, conn in ipairs(activeConnections) do
+            if conn.Connected then conn:Disconnect() end
+        end
+        pcall(function()
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+        end)
+    end
+end)
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.fromOffset(200, 360)
+mainFrame.Position = UDim2.new(0.396, 0, 0.332, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+mainFrame.BackgroundTransparency = 0
+mainFrame.BorderSizePixel = 0
+mainFrame.BorderColor3 = Color3.new(0, 0, 0)
+mainFrame.ClipsDescendants = true
+mainFrame.ZIndex = 1
+mainFrame.Visible = true
+mainFrame.Parent = gui
+
+local mainGradient = Instance.new("UIGradient")
+mainGradient.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(65, 65, 65)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(25, 25, 25))
+}
+mainGradient.Rotation = 90
+mainGradient.Parent = mainFrame
+
+newUIStroke(mainFrame)
+
+local leftArrowIcon = Instance.new("TextLabel")
+leftArrowIcon.Name = "LeftArrowIcon"
+leftArrowIcon.Size = UDim2.new(0, 20, 0, 37)
+leftArrowIcon.Position = UDim2.new(0, 10, 0, 0)
+leftArrowIcon.BackgroundTransparency = 1
+leftArrowIcon.Text = "➤"
+leftArrowIcon.TextColor3 = Color3.new(1, 1, 1)
+leftArrowIcon.TextSize = 20
+leftArrowIcon.Font = Enum.Font.FredokaOne
+leftArrowIcon.Parent = mainFrame
+newUIStroke(leftArrowIcon)
+
+local gameName = Instance.new("TextLabel")
+gameName.Name = "GameName"
+gameName.Size = UDim2.new(1, -70, 0, 37)
+gameName.Position = UDim2.new(0, 35, 0, 0)
+gameName.BackgroundTransparency = 1
+gameName.Text = "💣 Drift Tag 💣"
+gameName.TextColor3 = Color3.new(1, 1, 1)
+gameName.TextSize = 20
+gameName.Font = Enum.Font.FredokaOne
+gameName.TextWrapped = true
+gameName.RichText = true
+gameName.TextXAlignment = Enum.TextXAlignment.Left
+gameName.TextYAlignment = Enum.TextYAlignment.Center
+gameName.BorderSizePixel = 0
+gameName.Parent = mainFrame
+newUIStroke(gameName)
+
+local toggleFrameButton = Instance.new("TextButton")
+toggleFrameButton.Name = "ToggleFrameButton"
+toggleFrameButton.Size = UDim2.new(0, 30, 0, 30)
+toggleFrameButton.Position = UDim2.new(1, -35, 0, 3)
+toggleFrameButton.BackgroundTransparency = 1
+toggleFrameButton.Text = "▼"
+toggleFrameButton.TextColor3 = Color3.new(1, 1, 1)
+toggleFrameButton.TextSize = 22
+toggleFrameButton.Font = Enum.Font.FredokaOne
+toggleFrameButton.Parent = mainFrame
+newUIStroke(toggleFrameButton)
+
+local isFrameOpen = true
+toggleFrameButton.MouseButton1Click:Connect(function()
+    isFrameOpen = not isFrameOpen
+    local targetSize = isFrameOpen and UDim2.fromOffset(200, 360) or UDim2.fromOffset(200, 37)
+    local targetRotation = isFrameOpen and 0 or -90
+    
+    TweenService:Create(mainFrame, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = targetSize}):Play()
+    TweenService:Create(toggleFrameButton, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Rotation = targetRotation}):Play()
+end)
+
+local contentContainer = Instance.new("Frame")
+contentContainer.Name = "ContentContainer"
+contentContainer.Size = UDim2.fromOffset(200, 360)
+contentContainer.Position = UDim2.new(0, 0, 0, 0)
+contentContainer.BackgroundTransparency = 1
+contentContainer.Parent = mainFrame
+
+local names = Instance.new("Folder")
+names.Name = "Names"
+names.Parent = contentContainer
+
+local autoTagLabel = Instance.new("TextLabel")
+autoTagLabel.Name = "AutoTagPlayerLabel"
+autoTagLabel.Size = UDim2.new(0.685, 0, 0.08, 0)
+autoTagLabel.Position = UDim2.new(0.05, 0, 0.13, 0)
+autoTagLabel.BackgroundTransparency = 1
+autoTagLabel.Text = "Auto Tag Player"
+autoTagLabel.TextColor3 = Color3.new(1, 1, 1)
+autoTagLabel.TextSize = 25
+autoTagLabel.TextScaled = true
+autoTagLabel.Font = Enum.Font.FredokaOne
+autoTagLabel.TextWrapped = true
+autoTagLabel.RichText = true
+autoTagLabel.TextXAlignment = Enum.TextXAlignment.Left
+autoTagLabel.Parent = names
+newUIStroke(autoTagLabel)
+
+local autoTagButton = Instance.new("TextButton")
+autoTagButton.Name = "AutoTagPlayerButton"
+autoTagButton.Size = UDim2.new(0.14, 0, 0.08, 0)
+autoTagButton.Position = UDim2.new(0.815, 0, 0.13, 0)
+autoTagButton.BackgroundColor3 = Color3.fromRGB(61, 61, 61)
+autoTagButton.Text = ""
+autoTagButton.Parent = contentContainer
+newUIStroke(autoTagButton, Color3.new(1, 1, 1), 3)
+newAspectRatio(autoTagButton)
+
+autoTagButton:SetAttribute("Activate", false)
+autoTagButton.MouseButton1Click:Connect(function()
+    local state = not autoTagButton:GetAttribute("Activate")
+    autoTagButton:SetAttribute("Activate", state)
+    autoTagButton.BackgroundColor3 = state and Color3.fromRGB(0, 163, 19) or Color3.fromRGB(61, 61, 61)
+end)
+
+local playerNameLabel = Instance.new("TextBox")
+playerNameLabel.Name = "PlayerName"
+playerNameLabel.Size = UDim2.new(0.685, 0, 0.08, 0)
+playerNameLabel.Position = UDim2.new(0.05, 0, 0.24, 0)
+playerNameLabel.BackgroundTransparency = 1
+playerNameLabel.Text = ""
+playerNameLabel.TextColor3 = Color3.new(1, 1, 1)
+playerNameLabel.TextSize = 12
+playerNameLabel.TextScaled = true
+playerNameLabel.Font = Enum.Font.FredokaOne
+playerNameLabel.PlaceholderText = "PROTECT (Type Name)"
+playerNameLabel.PlaceholderColor3 = Color3.new(1, 1, 1)
+playerNameLabel.ClearTextOnFocus = true
+playerNameLabel.Parent = contentContainer
+newUIStroke(playerNameLabel)
+
+local protectButton = Instance.new("TextButton")
+protectButton.Name = "ProtectPlayerButton"
+protectButton.Size = UDim2.new(0.14, 0, 0.08, 0)
+protectButton.Position = UDim2.new(0.815, 0, 0.24, 0)
+protectButton.BackgroundColor3 = Color3.fromRGB(61, 61, 61)
+protectButton.Text = ""
+protectButton.Parent = contentContainer
+newUIStroke(protectButton, Color3.new(1, 1, 1), 3)
+newAspectRatio(protectButton)
+
+protectButton:SetAttribute("Activate", false)
+protectButton.MouseButton1Click:Connect(function()
+    local state = not protectButton:GetAttribute("Activate")
+    protectButton:SetAttribute("Activate", state)
+    protectButton.BackgroundColor3 = state and Color3.fromRGB(0, 163, 19) or Color3.fromRGB(61, 61, 61)
+end)
+
+local antiAfkLabel = Instance.new("TextLabel")
+antiAfkLabel.Name = "AntiAfkLabel"
+antiAfkLabel.Size = UDim2.new(0.685, 0, 0.08, 0)
+antiAfkLabel.Position = UDim2.new(0.05, 0, 0.35, 0)
+antiAfkLabel.BackgroundTransparency = 1
+antiAfkLabel.Text = "Anti AFK"
+antiAfkLabel.TextColor3 = Color3.new(1, 1, 1)
+antiAfkLabel.TextSize = 25
+antiAfkLabel.TextScaled = true
+antiAfkLabel.Font = Enum.Font.FredokaOne
+antiAfkLabel.TextXAlignment = Enum.TextXAlignment.Left
+antiAfkLabel.Parent = names
+newUIStroke(antiAfkLabel)
+
+local antiAfkButton = Instance.new("TextButton")
+antiAfkButton.Name = "AntiAfkButton"
+antiAfkButton.Size = UDim2.new(0.14, 0, 0.08, 0)
+antiAfkButton.Position = UDim2.new(0.815, 0, 0.35, 0)
+antiAfkButton.BackgroundColor3 = Color3.fromRGB(61, 61, 61)
+antiAfkButton.Text = ""
+antiAfkButton.Parent = contentContainer
+newUIStroke(antiAfkButton, Color3.new(1, 1, 1), 3)
+newAspectRatio(antiAfkButton)
+
+antiAfkButton:SetAttribute("Activate", false)
+antiAfkButton.MouseButton1Click:Connect(function()
+    local state = not antiAfkButton:GetAttribute("Activate")
+    antiAfkButton:SetAttribute("Activate", state)
+    antiAfkButton.BackgroundColor3 = state and Color3.fromRGB(0, 163, 19) or Color3.fromRGB(61, 61, 61)
+end)
+
+local autoRewardLabel = Instance.new("TextLabel")
+autoRewardLabel.Name = "AutoRewardLabel"
+autoRewardLabel.Size = UDim2.new(0.685, 0, 0.08, 0)
+autoRewardLabel.Position = UDim2.new(0.05, 0, 0.46, 0)
+autoRewardLabel.BackgroundTransparency = 1
+autoRewardLabel.Text = "Auto Reward"
+autoRewardLabel.TextColor3 = Color3.new(1, 1, 1)
+autoRewardLabel.TextSize = 25
+autoRewardLabel.TextScaled = true
+autoRewardLabel.Font = Enum.Font.FredokaOne
+autoRewardLabel.TextXAlignment = Enum.TextXAlignment.Left
+autoRewardLabel.Parent = names
+newUIStroke(autoRewardLabel)
+
+local autoRewardButton = Instance.new("TextButton")
+autoRewardButton.Name = "AutoRewardButton"
+autoRewardButton.Size = UDim2.new(0.14, 0, 0.08, 0)
+autoRewardButton.Position = UDim2.new(0.815, 0, 0.46, 0)
+autoRewardButton.BackgroundColor3 = Color3.fromRGB(61, 61, 61)
+autoRewardButton.Text = ""
+autoRewardButton.Parent = contentContainer
+newUIStroke(autoRewardButton, Color3.new(1, 1, 1), 3)
+newAspectRatio(autoRewardButton)
+
+local rewardConnection = nil
+autoRewardButton:SetAttribute("Activate", false)
+autoRewardButton.MouseButton1Click:Connect(function()
+    local state = not autoRewardButton:GetAttribute("Activate")
+    autoRewardButton:SetAttribute("Activate", state)
+    autoRewardButton.BackgroundColor3 = state and Color3.fromRGB(0, 163, 19) or Color3.fromRGB(61, 61, 61)
+    
+    if state then
+        rewardConnection = RunService.Heartbeat:Connect(function()
+            if not scriptRunning then return end 
+            
+            local rewardPart = workspace:FindFirstChild("Lobby") 
+                and workspace.Lobby:FindFirstChild("Obby") 
+                and workspace.Lobby.Obby:FindFirstChild("Reward")
+                
+            if rewardPart and rewardPart:IsA("BasePart") then
+                -- Forțăm CONSTANT proprietățile ca să nu mai revină la normal când ieși din mașină!
+                rewardPart.CanCollide = false
+                rewardPart.Size = Vector3.new(4, 4, 4)
+                rewardPart.Transparency = 0.9
+                rewardPart.Anchored = true 
+                
+                if player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+                    local inCar = getPlayerCar(player) ~= nil
+                    if not inCar then
+                     
+                        rewardPart.CFrame = player.Character.HumanoidRootPart.CFrame
+                    else
+                      
+                        rewardPart.CFrame = CFrame.new(0, 5000, 0)
+                    end
+                end
+            end
+        end)
+        table.insert(activeConnections, rewardConnection)
+    else
+        if rewardConnection then
+            rewardConnection:Disconnect()
+            rewardConnection = nil
+        end
+    end
+end)
+
+local protectMeLabel = Instance.new("TextLabel")
+protectMeLabel.Name = "ProtectMeLabel"
+protectMeLabel.Size = UDim2.new(0.685, 0, 0.08, 0)
+protectMeLabel.Position = UDim2.new(0.05, 0, 0.57, 0)
+protectMeLabel.BackgroundTransparency = 1
+protectMeLabel.Text = "Protect Me"
+protectMeLabel.TextColor3 = Color3.new(1, 1, 1)
+protectMeLabel.TextSize = 25
+protectMeLabel.TextScaled = true
+protectMeLabel.Font = Enum.Font.FredokaOne
+protectMeLabel.TextXAlignment = Enum.TextXAlignment.Left
+protectMeLabel.Parent = names
+newUIStroke(protectMeLabel)
+
+local protectMeButton = Instance.new("TextButton")
+protectMeButton.Name = "ProtectMeButton"
+protectMeButton.Size = UDim2.new(0.14, 0, 0.08, 0)
+protectMeButton.Position = UDim2.new(0.815, 0, 0.57, 0)
+protectMeButton.BackgroundColor3 = Color3.fromRGB(61, 61, 61)
+protectMeButton.Text = ""
+protectMeButton.Parent = contentContainer
+newUIStroke(protectMeButton, Color3.new(1, 1, 1), 3)
+newAspectRatio(protectMeButton)
+
+protectMeButton:SetAttribute("Activate", false)
+protectMeButton.MouseButton1Click:Connect(function()
+    local state = not protectMeButton:GetAttribute("Activate")
+    protectMeButton:SetAttribute("Activate", state)
+    protectMeButton.BackgroundColor3 = state and Color3.fromRGB(0, 163, 19) or Color3.fromRGB(61, 61, 61)
+end)
+
+local credits = Instance.new("TextLabel")
+credits.Name = "Credits"
+credits.Size = UDim2.new(1, 0, 0.08, 0)
+credits.Position = UDim2.new(0, 0, 0.68, 0)
+credits.BackgroundTransparency = 1
+credits.Text = "Creator"
+credits.Transparency = 0
+credits.TextColor3 = Color3.new(1, 1, 1)
+credits.TextSize = 25
+credits.Font = Enum.Font.FredokaOne
+credits.Parent = contentContainer
+newUIStroke(credits)
+
+local creatorImage = Instance.new("ImageLabel")
+creatorImage.Name = "CreatorImage"
+creatorImage.Size = UDim2.new(0.25, 0, 0.2, 0)
+creatorImage.Position = UDim2.new(0.05, 0, 0.78, 0)
+creatorImage.Image = "rbxassetid://6925817108"
+creatorImage.BackgroundTransparency = 1
+creatorImage.Parent = contentContainer
+newAspectRatio(creatorImage)
+
+task.spawn(function()
+    pcall(function()
+        local UserId = Players:GetUserIdFromNameAsync("XxMurder_ProgamexX")
+        local content = Players:GetUserThumbnailAsync(UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
+        if content then creatorImage.Image = content end
+    end)
+end)
+
+local creatorDates = Instance.new("Folder")
+creatorDates.Name = "CreatorDates"
+creatorDates.Parent = contentContainer
+
+local function makeCreatorLabel(text, posY, sizeY, textColor)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(0.64, 0, sizeY, 0)
+    label.Position = UDim2.new(0.325, 0, posY, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = textColor
+    label.TextScaled = true
+    label.Font = Enum.Font.FredokaOne
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = creatorDates
+    newUIStroke(label)
+    return label
+end
+
+makeCreatorLabel("Nexus", 0.78, 0.08, Color3.new(1, 1, 1))
+makeCreatorLabel("XxMurder_ProgamexX", 0.88, 0.08, Color3.fromRGB(154, 154, 154))
+
+local UIS = game:GetService("UserInputService")
+local dragToggle, dragStart, startPos = nil, nil, nil
+local dragSpeed = 0.25
+
+mainFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragToggle = true
+        dragStart = input.Position
+        startPos = mainFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragToggle = false
+            end
+        end)
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and dragToggle then
+        local delta = input.Position - dragStart
+        local position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        TweenService:Create(mainFrame, TweenInfo.new(dragSpeed), {Position = position}):Play()
+    end
+end)
+
+gui.Parent = PlayerGui
+
+task.spawn(function()
+    table.insert(activeConnections, player.Idled:Connect(function()
+        if not scriptRunning then return end
+        if antiAfkButton:GetAttribute("Activate") then
+            VirtualUser:Button2Down(Vector2.new(0,0), workspace.CurrentCamera.CFrame)
+            task.wait(1)
+            VirtualUser:Button2Up(Vector2.new(0,0), workspace.CurrentCamera.CFrame)
+        end
+    end))
+
+    while scriptRunning do
+        task.wait(3.5)
+        if not scriptRunning then break end 
+        
+        if antiAfkButton:GetAttribute("Activate") then
+            local character = player.Character
+            if character then
+                local humanoid = character:FindFirstChildOfClass("Humanoid")
+                if humanoid and not humanoid.Sit then
+                    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, game)
+                    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+                    
+                    task.wait(0.05)
+                    
+                    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+                    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+                end
+            end
+        end
+    end
+end)
+
+local function getBomb(car)
+    return car and car:FindFirstChild("Bomb") ~= nil
+end
+
+local function getPlayersOnDriverSeats()
+    local result = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p == player then continue end
+        local car = getPlayerCar(p)
+        if car then table.insert(result, { player = p, car = car }) end
+    end
+    return result
+end
+
+local function levenshtein(a, b)
+    local sa, sb = string.lower(a), string.lower(b)
+    local la, lb = #sa, #sb
+    local d = {}
+    for i = 0, la do d[i] = {[0] = i} end
+    for j = 0, lb do d[0][j] = j end
+    for i = 1, la do
+        for j = 1, lb do
+            local cost = sa:sub(i, i) == sb:sub(j, j) and 0 or 1
+            d[i][j] = math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + cost)
+        end
+    end
+    return d[la][lb]
+end
+
+local function findClosestPlayer(typed)
+    local input = string.lower(typed)
+    if input == "" then return nil end
+    local best, bestScore = nil, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p == player then continue end
+        local name = string.lower(p.Name)
+        local score = (name:sub(1, #input) == input) and (#name - #input) or (levenshtein(input, name) + 100)
+        if score < bestScore then
+            bestScore = score
+            best = p
+        end
+    end
+    return best
+end
+
+local currentBombHolder = nil
+local previousBombHolder = nil
+local isEnteringCar = false
+local wasInCarTracker = false
+
+table.insert(activeConnections, RunService.Heartbeat:Connect(function()
+    if not scriptRunning then return end
+
+    local found = nil
+    for _, p in ipairs(Players:GetPlayers()) do
+        local car = getPlayerCar(p)
+        if car and getBomb(car) then
+            found = p
+            break
+        end
+    end
+    
+    if found and found ~= currentBombHolder then
+        if currentBombHolder ~= nil then
+            previousBombHolder = currentBombHolder
+        end
+        currentBombHolder = found
+    end
+
+    local myCar = getPlayerCar(player)
+    local currentlyInCar = (myCar ~= nil)
+
+    if currentlyInCar and not wasInCarTracker then
+        task.spawn(function()
+            if not scriptRunning then return end
+            isEnteringCar = true
+            
+            local rewardPart = workspace:FindFirstChild("Lobby") 
+                and workspace.Lobby:FindFirstChild("Obby") 
+                and workspace.Lobby.Obby:FindFirstChild("Reward")
+            if rewardPart and rewardPart:IsA("BasePart") then
+                rewardPart.CFrame = CFrame.new(0, 5000, 0)
+            end
+
+            local originalAnchored = {}
+            if myCar then
+                for _, part in ipairs(myCar:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        originalAnchored[part] = part.Anchored
+                        part.Anchored = true
+                    end
+                end
+            end
+
+            task.wait(1)
+            
+            if not scriptRunning then return end
+
+            if myCar then
+                for part, wasAnchored in pairs(originalAnchored) do
+                    if part.Parent then
+                        part.Anchored = wasAnchored
+                    end
+                end
+            end
+            
+            isEnteringCar = false
+        end)
+    end
+    wasInCarTracker = currentlyInCar
+end))
+
+task.spawn(function()
+    local pmPlatform = Instance.new("Part")
+    pmPlatform.Size = Vector3.new(100, 5, 100)
+    pmPlatform.Position = Vector3.new(551.883, -69.788, -283.637)
+    pmPlatform.Anchored = true
+    pmPlatform.Transparency = 1
+    pmPlatform.CanCollide = true
+    pmPlatform.Parent = workspace
+
+    local safeCFrame = CFrame.new(551.883, -67.288, -283.637)
+
+    while scriptRunning do
+        task.wait(0.05)
+        if not scriptRunning then break end
+        
+        if isEnteringCar then continue end 
+
+        local protectActive = protectButton:GetAttribute("Activate")
+        local autoTagActive = autoTagButton:GetAttribute("Activate")
+        local protectMeActive = protectMeButton:GetAttribute("Activate")
+        
+        if not protectActive and not autoTagActive and not protectMeActive then continue end
+        
+        local myCar = getPlayerCar(player)
+        if not myCar then continue end
+        
+        if protectActive and protectedName ~= "" then
+            local pTarget = findClosestPlayer(protectedName)
+            if pTarget and pTarget ~= player then
+                local pCar = getPlayerCar(pTarget)
+                
+                if pCar and getBomb(pCar) and not getBomb(myCar) and not isPlayerInSafeZone(pTarget) then
+                    local originalCFrame = myCar:GetPivot()
+                    
+                    while getBomb(pCar) and not getBomb(myCar) and protectButton:GetAttribute("Activate") and not isPlayerInSafeZone(pTarget) and scriptRunning do
+                        pCar = getPlayerCar(pTarget)
+                        myCar = getPlayerCar(player)
+                        if not pCar or not myCar then break end
+                        
+                        myCar:PivotTo(pCar:GetPivot())
+                        task.wait(0.01)
+                    end
+                    
+                    if not protectMeActive and scriptRunning then
+                        if myCar then pcall(function() myCar:PivotTo(originalCFrame) end) end
+                    end
+                    task.wait(0.1)
+                end
+            end
+        end
+        
+        myCar = getPlayerCar(player)
+        if not myCar then continue end
+        
+        if getBomb(myCar) and (autoTagActive or protectActive or protectMeActive) then
+            local originalCFrame = myCar:GetPivot()
+            local targetIndex = 1
+
+            while getBomb(myCar) and (autoTagButton:GetAttribute("Activate") or protectButton:GetAttribute("Activate") or protectMeButton:GetAttribute("Activate")) and scriptRunning do
+                myCar = getPlayerCar(player)
+                if not myCar then break end
+
+                local targets = getPlayersOnDriverSeats()
+                local validTargets = {}
+
+                for _, t in ipairs(targets) do
+                    local isProtected = false
+                    if protectActive and protectedName ~= "" and string.lower(t.player.Name) == string.lower(protectedName) then
+                        isProtected = true
+                    end
+                    
+                    local isPrevious = (t.player == previousBombHolder)
+                    local inSafeZone = isPlayerInSafeZone(t.player)
+
+                    if not isProtected and not isPrevious and not inSafeZone then
+                        table.insert(validTargets, t)
+                    end
+                end
+                
+                if #validTargets == 0 then
+                    for _, t in ipairs(targets) do
+                        local isProtected = false
+                        if protectActive and protectedName ~= "" and string.lower(t.player.Name) == string.lower(protectedName) then
+                            isProtected = true
+                        end
+                        
+                        local inSafeZone = isPlayerInSafeZone(t.player)
+                        
+                        if not isProtected and not inSafeZone then
+                            table.insert(validTargets, t)
+                        end
+                    end
+                end
+
+                if #validTargets > 0 then
+                    if targetIndex > #validTargets then
+                        targetIndex = 1
+                    end
+
+                    local chosenTarget = validTargets[targetIndex]
+                    local startTime = tick()
+
+                    while tick() - startTime < 0.25 and scriptRunning do
+                        if not getBomb(myCar) then break end
+                        
+                        myCar = getPlayerCar(player)
+                        local tCar = getPlayerCar(chosenTarget.player)
+                        if not myCar or not tCar or isPlayerInSafeZone(chosenTarget.player) then break end
+
+                        myCar:PivotTo(tCar:GetPivot())
+                        task.wait(0.01)
+                    end
+
+                    targetIndex = targetIndex + 1
+                else
+                    task.wait(0.1)
+                end
+            end
+
+            if not protectMeActive and scriptRunning then
+                if myCar then pcall(function() myCar:PivotTo(originalCFrame) end) end
+            end
+            task.wait(0.1)
+        end
+
+        if protectMeActive then
+            myCar = getPlayerCar(player)
+            if myCar and not getBomb(myCar) then
+                myCar:PivotTo(safeCFrame)
+                for _, part in ipairs(myCar:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        part.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+                        part.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+                    end
+                end
+            end
+        end
+    end
+end)
+
+playerNameLabel.FocusLost:Connect(function(enterPressed)
+    if enterPressed then
+        local typed = playerNameLabel.Text
+        local match = findClosestPlayer(typed)
+        if match then
+            playerNameLabel.Text = match.Name
+            protectedName = match.Name
+        else
+            protectedName = typed
+        end
+    end
+end)
